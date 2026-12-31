@@ -9,6 +9,7 @@ A lightweight, portable mouse auto-clicker with a native Windows 11 dark-mode UI
 ## Features
 
 - **Native Windows Dark Mode**: Dark title bar (`DwmSetWindowAttribute`), dark Win32 controls, and a custom multi-size mouse icon (`autoclicker.ico`) for the title bar, taskbar, and system tray.
+- **Multi-Language UI**: Defaults to **English**, with instant live switching between **English** and **Traditional Chinese (`繁體中文`)** — no restart required.
 - **Left / Right Button Toggle**: Instantly switch between left-click and right-click with safe key release.
 - **Flexible Click Speed**: Set speed in **CPS** (clicks per second) or **ms** (interval in milliseconds), with a built-in `10 ms` minimum safety floor.
 - **Custom Hold Duration**: Configure key-down duration from `0` (instant click) up to `60000 ms`, with overlap protection and `OnExit` stuck-key prevention.
@@ -36,14 +37,15 @@ A lightweight, portable mouse auto-clicker with a native Windows 11 dark-mode UI
 
 | Section | Control | Description |
 | --- | --- | --- |
-| **Click Settings** (`點擊設定`) | Mouse Button | Switch between Left and Right click |
+| **Click Settings** | Mouse Button | Switch between Left and Right click |
 | | Click Speed | Enter value in `CPS` or `ms` (auto-displays effective cycle time) |
 | | Hold Duration | Hold time per click in `ms` (`0` = instant) |
 | | Random Jitter | Random interval variance from `0%` to `50%` |
-| | Trigger Mode | **Toggle** (on/off) or **Hold** (active while held) |
-| **Hotkey** (`開關熱鍵`) | Hotkey Type | Keyboard shortcut, Mouse Button 4, or Mouse Button 5 |
-| | Keyboard Hotkey | Record a custom key combination and click **Apply** |
+| | Trigger Mode | **Toggle (on/off)** or **Hold to Click** |
+| **Hotkey** | Hotkey Type | Keyboard shortcut, Mouse Button 4, or Mouse Button 5 |
+| | Keyboard | Record a custom key combination and click **Apply** |
 | **Controls** | Always on Top | Keep the window above other windows |
+| | Language | Switch live between `English` (default) and `繁體中文` |
 | | Start / Stop | Start (with `1.5 s` countdown) or stop auto-clicking |
 
 ## Repository Structure

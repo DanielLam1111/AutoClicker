@@ -10,6 +10,7 @@ SetMouseDelay(-1)
 configPath := A_ScriptDir . "\autoclicker_config.ini"
 
 cfg := {
+    language: IniRead(configPath, "Settings", "Language", "en"),
     button: IniRead(configPath, "Settings", "Button", "Left"),
     speedValue: IniRead(configPath, "Settings", "SpeedValue", "10"),
     speedUnit: IniRead(configPath, "Settings", "SpeedUnit", "CPS"),
@@ -21,6 +22,8 @@ cfg := {
     alwaysOnTop: Integer(IniRead(configPath, "Settings", "AlwaysOnTop", "0"))
 }
 
+if (cfg.language != "en" && cfg.language != "zh-TW")
+    cfg.language := "en"
 if (cfg.button != "Left" && cfg.button != "Right")
     cfg.button := "Left"
 if (cfg.speedUnit != "CPS" && cfg.speedUnit != "MS")
@@ -61,22 +64,123 @@ EnableDarkModeApp()
 try DllCall("shell32\SetCurrentProcessExplicitAppUserModelID", "Str", "Local.AutoClicker.WinNative")
 
 ; ============================================================
+; 多語言字串表（預設英文 en，支援繁體中文 zh-TW）
+; ============================================================
+i18n := Map(
+    "en", Map(
+        "appTitle", "AutoClicker",
+        "trayShow", "Show Window",
+        "trayToggle", "Start / Stop Clicking",
+        "trayExit", "Exit",
+        "gbClick", "Click Settings",
+        "lblMouseBtn", "Mouse Button:",
+        "rbLeft", "Left",
+        "rbRight", "Right",
+        "lblSpeed", "Click Speed:",
+        "unitCps", "Clicks / sec (CPS)",
+        "unitMs", "Interval (ms)",
+        "lblHold", "Hold Duration:",
+        "hintHold", "ms (0 = instant)",
+        "lblJitter", "Random Jitter:",
+        "hintJitter", "% (0 = off, max 50%)",
+        "lblTrigger", "Trigger Mode:",
+        "rbToggle", "Toggle (on/off)",
+        "rbHold", "Hold to Click",
+        "gbHotkey", "Hotkey",
+        "lblHkType", "Hotkey Type:",
+        "hkOptKb", "Keyboard (custom below)",
+        "hkOptMb4", "Mouse Button 4 (Back)",
+        "hkOptMb5", "Mouse Button 5 (Forward)",
+        "lblKbHk", "Keyboard:",
+        "btnApplyHk", "Apply",
+        "chkTop", "Always on Top",
+        "lblLang", "Language:",
+        "btnStart", "Start",
+        "btnStop", "Stop",
+        "hkMb4Short", "Mouse 4",
+        "hkMb5Short", "Mouse 5",
+        "errHoldInt", "Hold duration must be an integer (0 - 60000 ms)",
+        "errJitterInt", "Random jitter must be an integer (0 - 50%)",
+        "errSpeedPos", "Enter a number > 0 (using {1} ms)",
+        "infoCycle", "Cycle: {1} ms{2} (hold {3} ms + 10 ms)",
+        "infoIntervalHold", "Interval: {1} ms{2} (~{3} CPS, hold {4} ms)",
+        "infoInterval", "Interval: {1} ms{2} (~{3} CPS){4}",
+        "infoClamped", " [min 10 ms]",
+        "msgNoHk", "Click the Keyboard hotkey box and press a key first.",
+        "msgHkFail", "Unable to register hotkey ({1}):`n{2}",
+        "statusHkApplied", "Hotkey applied: {1}",
+        "msgHoldMode", "Hold mode is active. Press and hold ({1}) to auto-click.",
+        "statusCountdown", "Status: Starting in {1} s...",
+        "statusRunning", "Status: Clicking ({1})",
+        "statusIdle", "Status: Idle ({1})"
+    ),
+    "zh-TW", Map(
+        "appTitle", "滑鼠連點器",
+        "trayShow", "顯示主視窗",
+        "trayToggle", "開始 / 停止連點",
+        "trayExit", "結束",
+        "gbClick", "點擊設定",
+        "lblMouseBtn", "滑鼠按鍵：",
+        "rbLeft", "左鍵",
+        "rbRight", "右鍵",
+        "lblSpeed", "點擊速度：",
+        "unitCps", "次 / 秒 (CPS)",
+        "unitMs", "毫秒間隔 (ms)",
+        "lblHold", "按住時長：",
+        "hintHold", "毫秒 ms（0 = 瞬間）",
+        "lblJitter", "隨機浮動：",
+        "hintJitter", "%（0 = 固定，最多 50%）",
+        "lblTrigger", "觸發模式：",
+        "rbToggle", "按一下開／關",
+        "rbHold", "按住才連點",
+        "gbHotkey", "開關熱鍵",
+        "lblHkType", "熱鍵類型：",
+        "hkOptKb", "鍵盤快捷鍵（下方自訂）",
+        "hkOptMb4", "滑鼠側鍵 4（上一頁）",
+        "hkOptMb5", "滑鼠側鍵 5（下一頁）",
+        "lblKbHk", "鍵盤熱鍵：",
+        "btnApplyHk", "套用熱鍵",
+        "chkTop", "視窗置頂",
+        "lblLang", "語言：",
+        "btnStart", "開始",
+        "btnStop", "停止",
+        "hkMb4Short", "滑鼠側鍵 4",
+        "hkMb5Short", "滑鼠側鍵 5",
+        "errHoldInt", "按住時長請輸入整數（0 - 60000 ms）",
+        "errJitterInt", "隨機浮動請輸入整數（0 - 50 %）",
+        "errSpeedPos", "請輸入大於 0 的數字（沿用 {1} ms）",
+        "infoCycle", "週期：{1} ms{2}（按住 {3} ms＋放開 10 ms）",
+        "infoIntervalHold", "間隔：{1} ms{2}（約 {3} 次/秒，按住 {4} ms）",
+        "infoInterval", "實際間隔：{1} ms{2}（約 {3} 次/秒）{4}",
+        "infoClamped", "（已套用安全限制）",
+        "msgNoHk", "請先點一下「鍵盤熱鍵」輸入框並按下想設定的按鍵。",
+        "msgHkFail", "無法註冊該熱鍵（{1}）：`n{2}",
+        "statusHkApplied", "已套用熱鍵：{1}",
+        "msgHoldMode", "目前為「按住才連點」模式，請直接按住熱鍵（{1}）來觸發連點。",
+        "statusCountdown", "狀態：{1} 秒後開始...",
+        "statusRunning", "狀態：連點中（{1}）",
+        "statusIdle", "狀態：待命中（{1}）"
+    )
+)
+
+T(key, args*) {
+    global i18n, cfg
+    langMap := i18n.Has(cfg.language) ? i18n[cfg.language] : i18n["en"]
+    txt := langMap.Has(key) ? langMap[key] : (i18n["en"].Has(key) ? i18n["en"][key] : key)
+    return args.Length ? Format(txt, args*) : txt
+}
+
+; ============================================================
 ; 系統列選單設定
 ; ============================================================
-A_IconTip := "滑鼠連點器"
 if FileExist(iconPath)
     TraySetIcon(iconPath, 1, true)
-A_TrayMenu.Delete()
-A_TrayMenu.Add("顯示主視窗", (*) => ShowMainWindow())
-A_TrayMenu.Add("開始 / 停止連點", (*) => ToggleClicking())
-A_TrayMenu.Add()
-A_TrayMenu.Add("結束", (*) => ExitCleanly())
-A_TrayMenu.Default := "顯示主視窗"
+RebuildTrayMenu()
 
 ; ============================================================
 ; 原生 Windows 風格 GUI（Segoe UI / 深色模式）
 ; ============================================================
-mainGui := Gui("-MaximizeBox", "滑鼠連點器")
+mainGui := Gui("-MaximizeBox", T("appTitle"))
 mainGui.BackColor := darkBgColor
 mainGui.SetFont("s9 cE6E6E6", "Segoe UI")
 mainGui.MarginX := 14
@@ -86,47 +190,50 @@ ApplyDarkTitleBar(mainGui.Hwnd)
 ApplyWindowIcon(mainGui.Hwnd, iconPath)
 
 ; --- 區塊 1：點擊設定 ---
-gbClick := mainGui.AddGroupBox("xm ym w352 h192 cE6E6E6", "點擊設定")
+gbClick := mainGui.AddGroupBox("xm ym w368 h192 cE6E6E6", T("gbClick"))
 
-mainGui.AddText("xm+14 ym+26 w66 cE6E6E6", "滑鼠按鍵：")
-rbLeft := mainGui.AddRadio("x+4 yp-2 Group cE6E6E6 Checked" . (cfg.button = "Left" ? 1 : 0), "左鍵")
-rbRight := mainGui.AddRadio("x+18 yp cE6E6E6 Checked" . (cfg.button = "Right" ? 1 : 0), "右鍵")
+lblMouseBtn := mainGui.AddText("xm+14 ym+26 w88 cE6E6E6", T("lblMouseBtn"))
+rbLeft := mainGui.AddRadio("x+4 yp-2 w86 Group cE6E6E6 Checked" . (cfg.button = "Left" ? 1 : 0), T("rbLeft"))
+rbRight := mainGui.AddRadio("x+12 yp w86 cE6E6E6 Checked" . (cfg.button = "Right" ? 1 : 0), T("rbRight"))
 
-mainGui.AddText("xm+14 yp+30 w66 cE6E6E6", "點擊速度：")
-edSpeed := mainGui.AddEdit("x+4 yp-3 w86 cE6E6E6 Background2B2B2B", cfg.speedValue)
-ddlUnit := mainGui.AddDropDownList("x+8 yp w156 cE6E6E6 Background2B2B2B Choose" . (cfg.speedUnit = "CPS" ? 1 : 2), ["次 / 秒 (CPS)", "毫秒間隔 (ms)"])
+lblSpeed := mainGui.AddText("xm+14 yp+30 w88 cE6E6E6", T("lblSpeed"))
+edSpeed := mainGui.AddEdit("x+4 yp-3 w80 cE6E6E6 Background2B2B2B", cfg.speedValue)
+ddlUnit := mainGui.AddDropDownList("x+8 yp w160 cE6E6E6 Background2B2B2B Choose" . (cfg.speedUnit = "CPS" ? 1 : 2), [T("unitCps"), T("unitMs")])
 
-txtSpeedInfo := mainGui.AddText("xm+84 yp+26 w260 cA8A8A8", "")
+txtSpeedInfo := mainGui.AddText("xm+106 yp+26 w250 cA8A8A8", "")
 
-mainGui.AddText("xm+14 yp+24 w66 cE6E6E6", "按住時長：")
-edHoldMs := mainGui.AddEdit("x+4 yp-3 w86 cE6E6E6 Background2B2B2B", cfg.holdMs)
-mainGui.AddText("x+8 yp+3 w156 cA8A8A8", "毫秒 ms（0 = 瞬間）")
+lblHold := mainGui.AddText("xm+14 yp+24 w88 cE6E6E6", T("lblHold"))
+edHoldMs := mainGui.AddEdit("x+4 yp-3 w80 cE6E6E6 Background2B2B2B", cfg.holdMs)
+lblHoldHint := mainGui.AddText("x+8 yp+3 w160 cA8A8A8", T("hintHold"))
 
-mainGui.AddText("xm+14 yp+28 w66 cE6E6E6", "隨機浮動：")
-edJitter := mainGui.AddEdit("x+4 yp-3 w86 cE6E6E6 Background2B2B2B", cfg.jitterPct)
-mainGui.AddText("x+8 yp+3 w156 cA8A8A8", "%（0 = 固定，最多 50%）")
+lblJitter := mainGui.AddText("xm+14 yp+28 w88 cE6E6E6", T("lblJitter"))
+edJitter := mainGui.AddEdit("x+4 yp-3 w80 cE6E6E6 Background2B2B2B", cfg.jitterPct)
+lblJitterHint := mainGui.AddText("x+8 yp+3 w160 cA8A8A8", T("hintJitter"))
 
-mainGui.AddText("xm+14 yp+28 w66 cE6E6E6", "觸發模式：")
-rbToggle := mainGui.AddRadio("x+4 yp-2 Group cE6E6E6 Checked" . (cfg.triggerMode = "Toggle" ? 1 : 0), "按一下開／關")
-rbHold := mainGui.AddRadio("x+14 yp cE6E6E6 Checked" . (cfg.triggerMode = "Hold" ? 1 : 0), "按住才連點")
+lblTrigger := mainGui.AddText("xm+14 yp+28 w88 cE6E6E6", T("lblTrigger"))
+rbToggle := mainGui.AddRadio("x+4 yp-2 w124 Group cE6E6E6 Checked" . (cfg.triggerMode = "Toggle" ? 1 : 0), T("rbToggle"))
+rbHold := mainGui.AddRadio("x+8 yp w118 cE6E6E6 Checked" . (cfg.triggerMode = "Hold" ? 1 : 0), T("rbHold"))
 
 ; --- 區塊 2：開關熱鍵 ---
-gbHotkey := mainGui.AddGroupBox("xm ym+204 w352 h92 Section cE6E6E6", "開關熱鍵")
+gbHotkey := mainGui.AddGroupBox("xm ym+204 w368 h92 Section cE6E6E6", T("gbHotkey"))
 
-mainGui.AddText("xs+14 ys+26 w66 cE6E6E6", "熱鍵類型：")
+lblHkType := mainGui.AddText("xs+14 ys+26 w88 cE6E6E6", T("lblHkType"))
 hkTypeChoice := (cfg.hotkeyType = "Keyboard") ? 1 : (cfg.hotkeyType = "XButton1" ? 2 : 3)
-ddlHkType := mainGui.AddDropDownList("x+4 yp-3 w250 cE6E6E6 Background2B2B2B Choose" . hkTypeChoice, ["鍵盤快捷鍵（下方自訂）", "滑鼠側鍵 4（上一頁）", "滑鼠側鍵 5（下一頁）"])
+ddlHkType := mainGui.AddDropDownList("x+4 yp-3 w248 cE6E6E6 Background2B2B2B Choose" . hkTypeChoice, [T("hkOptKb"), T("hkOptMb4"), T("hkOptMb5")])
 
-mainGui.AddText("xs+14 ys+58 w66 cE6E6E6", "鍵盤熱鍵：")
-hkEdit := mainGui.AddHotkey("x+4 yp-3 w164", cfg.keyboardHotkey)
-btnApplyHk := mainGui.AddButton("x+8 yp-1 w78 h24", "套用熱鍵")
+lblKbHk := mainGui.AddText("xs+14 ys+58 w88 cE6E6E6", T("lblKbHk"))
+hkEdit := mainGui.AddHotkey("x+4 yp-3 w160", cfg.keyboardHotkey)
+btnApplyHk := mainGui.AddButton("x+8 yp-1 w80 h24", T("btnApplyHk"))
 
-; --- 底部狀態與控制 ---
-chkTop := mainGui.AddCheckBox("xm ym+308 cE6E6E6 Checked" . cfg.alwaysOnTop, "視窗置頂")
-txtStatus := mainGui.AddText("x+14 yp w258 Right cA8A8A8", "狀態：待命中")
+; --- 底部選項、狀態與控制 ---
+chkTop := mainGui.AddCheckBox("xm ym+308 w150 cE6E6E6 Checked" . cfg.alwaysOnTop, T("chkTop"))
+lblLang := mainGui.AddText("x+10 yp+2 w66 Right cA8A8A8", T("lblLang"))
+ddlLang := mainGui.AddDropDownList("x+6 yp-4 w136 cE6E6E6 Background2B2B2B Choose" . (cfg.language = "zh-TW" ? 2 : 1), ["English", "繁體中文"])
 
-btnStart := mainGui.AddButton("xm ym+334 w171 h30 Default", "開始")
-btnStop := mainGui.AddButton("x+10 yp w171 h30 Disabled", "停止")
+txtStatus := mainGui.AddText("xm ym+336 w368 cA8A8A8", "")
+
+btnStart := mainGui.AddButton("xm ym+360 w179 h30 Default", T("btnStart"))
+btnStop := mainGui.AddButton("x+10 yp w179 h30 Disabled", T("btnStop"))
 
 ; 套用原生深色控制項樣式
 for ctrl in [gbClick, gbHotkey, rbLeft, rbRight, rbToggle, rbHold, chkTop] {
@@ -135,7 +242,7 @@ for ctrl in [gbClick, gbHotkey, rbLeft, rbRight, rbToggle, rbHold, chkTop] {
 for ctrl in [edSpeed, edHoldMs, edJitter, hkEdit, btnApplyHk, btnStart, btnStop] {
     DllCall("uxtheme\SetWindowTheme", "Ptr", ctrl.Hwnd, "Str", "DarkMode_Explorer", "Ptr", 0)
 }
-for ctrl in [ddlUnit, ddlHkType] {
+for ctrl in [ddlUnit, ddlHkType, ddlLang] {
     DllCall("uxtheme\SetWindowTheme", "Ptr", ctrl.Hwnd, "Str", "DarkMode_CFD", "Ptr", 0)
 }
 
@@ -156,6 +263,7 @@ rbHold.OnEvent("Click", (*) => OnBasicSettingChanged())
 ddlHkType.OnEvent("Change", (*) => OnHotkeyTypeChanged())
 btnApplyHk.OnEvent("Click", (*) => ApplyHotkeyFromUI(true))
 chkTop.OnEvent("Click", (*) => ApplyAlwaysOnTop())
+ddlLang.OnEvent("Change", (*) => OnLanguageChanged())
 btnStart.OnEvent("Click", (*) => StartFromButton())
 btnStop.OnEvent("Click", (*) => StopClicking())
 mainGui.OnEvent("Close", (*) => ExitCleanly())
@@ -176,6 +284,61 @@ mainGui.Show("AutoSize Center")
 ; ============================================================
 ShowMainWindow() {
     mainGui.Show()
+}
+
+RebuildTrayMenu() {
+    A_IconTip := T("appTitle")
+    A_TrayMenu.Delete()
+    A_TrayMenu.Add(T("trayShow"), (*) => ShowMainWindow())
+    A_TrayMenu.Add(T("trayToggle"), (*) => ToggleClicking())
+    A_TrayMenu.Add()
+    A_TrayMenu.Add(T("trayExit"), (*) => ExitCleanly())
+    A_TrayMenu.Default := T("trayShow")
+}
+
+OnLanguageChanged() {
+    cfg.language := (ddlLang.Value = 2) ? "zh-TW" : "en"
+    ApplyLanguageUI()
+    SaveConfig()
+}
+
+ApplyLanguageUI() {
+    mainGui.Title := T("appTitle")
+    RebuildTrayMenu()
+
+    gbClick.Text := T("gbClick")
+    lblMouseBtn.Text := T("lblMouseBtn")
+    rbLeft.Text := T("rbLeft")
+    rbRight.Text := T("rbRight")
+    lblSpeed.Text := T("lblSpeed")
+    lblHold.Text := T("lblHold")
+    lblHoldHint.Text := T("hintHold")
+    lblJitter.Text := T("lblJitter")
+    lblJitterHint.Text := T("hintJitter")
+    lblTrigger.Text := T("lblTrigger")
+    rbToggle.Text := T("rbToggle")
+    rbHold.Text := T("rbHold")
+
+    gbHotkey.Text := T("gbHotkey")
+    lblHkType.Text := T("lblHkType")
+    lblKbHk.Text := T("lblKbHk")
+    btnApplyHk.Text := T("btnApplyHk")
+
+    chkTop.Text := T("chkTop")
+    lblLang.Text := T("lblLang")
+
+    unitIdx := ddlUnit.Value
+    ddlUnit.Delete()
+    ddlUnit.Add([T("unitCps"), T("unitMs")])
+    ddlUnit.Choose(unitIdx > 0 ? unitIdx : 1)
+
+    hkIdx := ddlHkType.Value
+    ddlHkType.Delete()
+    ddlHkType.Add([T("hkOptKb"), T("hkOptMb4"), T("hkOptMb5")])
+    ddlHkType.Choose(hkIdx > 0 ? hkIdx : 1)
+
+    RecalculateInterval(false)
+    UpdateStatusUI()
 }
 
 ApplyAlwaysOnTop(save := true) {
@@ -269,7 +432,7 @@ RecalculateInterval(updateRunningTimer := false) {
         activeHoldMs := 0
     } else {
         txtSpeedInfo.Opt("cFF7B7B")
-        txtSpeedInfo.Text := "按住時長請輸入整數（0 - 60000 ms）"
+        txtSpeedInfo.Text := T("errHoldInt")
         txtSpeedInfo.Redraw()
         return false
     }
@@ -283,14 +446,14 @@ RecalculateInterval(updateRunningTimer := false) {
         activeJitterPct := 0
     } else {
         txtSpeedInfo.Opt("cFF7B7B")
-        txtSpeedInfo.Text := "隨機浮動請輸入整數（0 - 50 %）"
+        txtSpeedInfo.Text := T("errJitterInt")
         txtSpeedInfo.Redraw()
         return false
     }
 
     if (!valid) {
         txtSpeedInfo.Opt("cFF7B7B")
-        txtSpeedInfo.Text := "請輸入大於 0 的數字（沿用 " . activeIntervalMs . " ms）"
+        txtSpeedInfo.Text := T("errSpeedPos", activeIntervalMs)
         txtSpeedInfo.Redraw()
         return false
     }
@@ -316,12 +479,12 @@ RecalculateInterval(updateRunningTimer := false) {
     jitterTag := (activeJitterPct > 0) ? (" ±" . activeJitterPct . "%") : ""
     txtSpeedInfo.Opt("cA8A8A8")
     if (activeHoldMs > 0 && activeIntervalMs <= activeHoldMs) {
-        txtSpeedInfo.Text := "週期：" . cycleMs . " ms" . jitterTag . "（按住 " . activeHoldMs . " ms＋放開 10 ms）"
+        txtSpeedInfo.Text := T("infoCycle", cycleMs, jitterTag, activeHoldMs)
     } else if (activeHoldMs > 0) {
-        txtSpeedInfo.Text := "間隔：" . ms . " ms" . jitterTag . "（約 " . Format("{:.1f}", actualCps) . " 次/秒，按住 " . activeHoldMs . " ms）"
+        txtSpeedInfo.Text := T("infoIntervalHold", ms, jitterTag, Format("{:.1f}", actualCps), activeHoldMs)
     } else {
-        suffix := clamped ? "（已套用安全限制）" : ""
-        txtSpeedInfo.Text := "實際間隔：" . ms . " ms" . jitterTag . "（約 " . Format("{:.1f}", actualCps) . " 次/秒）" . suffix
+        suffix := clamped ? T("infoClamped") : ""
+        txtSpeedInfo.Text := T("infoInterval", ms, jitterTag, Format("{:.1f}", actualCps), suffix)
     }
     txtSpeedInfo.Redraw()
 
@@ -355,7 +518,7 @@ ApplyHotkeyFromUI(showConfirm := false) {
         rawHk := Trim(hkEdit.Value)
         if (rawHk = "") {
             if (showConfirm)
-                MsgBox("請先點一下「鍵盤熱鍵」輸入框並按下想設定的按鍵。", "滑鼠連點器", "Icon!")
+                MsgBox(T("msgNoHk"), T("appTitle"), "Icon!")
             hkEdit.Value := cfg.keyboardHotkey
             return false
         }
@@ -376,7 +539,7 @@ ApplyHotkeyFromUI(showConfirm := false) {
         if (activeHotkeySpec != "")
             try Hotkey(activeHotkeySpec, "On")
         HotIf()
-        MsgBox("無法註冊該熱鍵（" . rawHk . "）：`n" . err.Message, "滑鼠連點器", "Icon!")
+        MsgBox(T("msgHkFail", rawHk, err.Message), T("appTitle"), "Icon!")
         return false
     }
     HotIf()
@@ -393,7 +556,7 @@ ApplyHotkeyFromUI(showConfirm := false) {
 
     if (showConfirm) {
         txtStatus.Opt("c60CDFF")
-        txtStatus.Text := "已套用熱鍵：" . GetHotkeyDisplayName()
+        txtStatus.Text := T("statusHkApplied", GetHotkeyDisplayName())
         txtStatus.Redraw()
         SetTimer(() => UpdateStatusUI(), -1500)
     }
@@ -402,9 +565,9 @@ ApplyHotkeyFromUI(showConfirm := false) {
 
 GetHotkeyDisplayName() {
     if (cfg.hotkeyType = "XButton1")
-        return "滑鼠側鍵 4"
+        return T("hkMb4Short")
     if (cfg.hotkeyType = "XButton2")
-        return "滑鼠側鍵 5"
+        return T("hkMb5Short")
 
     s := cfg.keyboardHotkey
     s := StrReplace(s, "^", "Ctrl+")
@@ -464,7 +627,7 @@ StartFromButton() {
     global isCountingDown, countdownRemaining
     KeyWait("LButton")
     if (cfg.triggerMode = "Hold") {
-        MsgBox("目前為「按住才連點」模式，請直接按住熱鍵（" . GetHotkeyDisplayName() . "）來觸發連點。", "滑鼠連點器", "Iconi")
+        MsgBox(T("msgHoldMode", GetHotkeyDisplayName()), T("appTitle"), "Iconi")
         return
     }
     if (isRunning || isCountingDown)
@@ -574,26 +737,26 @@ ReleaseHeldButton() {
 
 UpdateStatusUI() {
     hkName := GetHotkeyDisplayName()
-    btnLabel := (cfg.button = "Left") ? "左鍵" : "右鍵"
+    btnLabel := (cfg.button = "Left") ? T("rbLeft") : T("rbRight")
 
-    btnStart.Text := "開始 (" . hkName . ")"
-    btnStop.Text := "停止 (" . hkName . ")"
+    btnStart.Text := T("btnStart") . " (" . hkName . ")"
+    btnStop.Text := T("btnStop") . " (" . hkName . ")"
 
     if (isCountingDown) {
         txtStatus.Opt("c60CDFF")
-        txtStatus.Text := "狀態：" . Format("{:.1f}", countdownRemaining / 10.0) . " 秒後開始..."
+        txtStatus.Text := T("statusCountdown", Format("{:.1f}", countdownRemaining / 10.0))
         txtStatus.Redraw()
         btnStart.Enabled := false
         btnStop.Enabled := true
     } else if (isRunning) {
         txtStatus.Opt("c6CCB5F")
-        txtStatus.Text := "狀態：連點中（" . btnLabel . "）"
+        txtStatus.Text := T("statusRunning", btnLabel)
         txtStatus.Redraw()
         btnStart.Enabled := false
         btnStop.Enabled := true
     } else {
         txtStatus.Opt("cA8A8A8")
-        txtStatus.Text := "狀態：待命中（" . hkName . "）"
+        txtStatus.Text := T("statusIdle", hkName)
         txtStatus.Redraw()
         btnStart.Enabled := true
         btnStop.Enabled := false
@@ -602,6 +765,7 @@ UpdateStatusUI() {
 
 SaveConfig() {
     try {
+        IniWrite(cfg.language, configPath, "Settings", "Language")
         IniWrite(cfg.button, configPath, "Settings", "Button")
         IniWrite(cfg.speedValue, configPath, "Settings", "SpeedValue")
         IniWrite(cfg.speedUnit, configPath, "Settings", "SpeedUnit")
