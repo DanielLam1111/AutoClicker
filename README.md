@@ -1,5 +1,9 @@
 # AutoClicker (Windows Native / AutoHotkey v2)
 
+<p align="center">
+  <strong>English</strong> | <a href="README.zh-TW.md">繁體中文</a>
+</p>
+
 A lightweight, portable mouse auto-clicker with a native Windows 11 dark-mode UI (`Segoe UI` / Win32 controls), written as a single **AutoHotkey v2** script with zero external dependencies.
 
 <p align="center">
