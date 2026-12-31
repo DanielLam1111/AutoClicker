@@ -3,6 +3,8 @@
 
 SendMode("Event")
 SetMouseDelay(-1)
+A_HotkeyInterval := 2000
+A_MaxHotkeysPerInterval := 500
 
 ; ============================================================
 ; 設定檔路徑與預設狀態
@@ -19,7 +21,7 @@ cfg := {
     triggerMode: IniRead(configPath, "Settings", "TriggerMode", "Toggle"),
     hotkeyType: IniRead(configPath, "Settings", "HotkeyType", "Keyboard"),
     keyboardHotkey: IniRead(configPath, "Settings", "KeyboardHotkey", "F8"),
-    alwaysOnTop: Integer(IniRead(configPath, "Settings", "AlwaysOnTop", "0"))
+    alwaysOnTop: (Trim(IniRead(configPath, "Settings", "AlwaysOnTop", "0")) = "1") ? 1 : 0
 }
 
 if (cfg.language != "en" && cfg.language != "zh-TW")
@@ -41,7 +43,10 @@ countdownRemaining := 0
 isButtonDown := false
 pressedButton := ""
 activeHotkeySpec := ""
+activeHotkeyUpSpec := ""
 activeHotkeyRaw := ""
+activeHotkeyUsesHotIf := false
+hotkeyLatched := false
 activeIntervalMs := 100
 activeHoldMs := 0
 activeJitterPct := 0
@@ -57,8 +62,11 @@ OnExit((*) => ReleaseHeldButton(true))
 iconPath := A_ScriptDir . "\autoclicker.ico"
 darkBgColor := "1E1E1E"
 darkCtrlColor := 0x2B2B2B
+darkDisabledCtrlColor := 0x252525
 darkTextColor := 0xE6E6E6
+darkDisabledTextColor := 0x7A7A7A
 hDarkCtrlBrush := DllCall("CreateSolidBrush", "UInt", darkCtrlColor, "Ptr")
+hDarkDisabledBrush := DllCall("CreateSolidBrush", "UInt", darkDisabledCtrlColor, "Ptr")
 
 EnableDarkModeApp()
 try DllCall("shell32\SetCurrentProcessExplicitAppUserModelID", "Str", "Local.AutoClicker.WinNative")
@@ -175,6 +183,8 @@ T(key, args*) {
 ; ============================================================
 if FileExist(iconPath)
     TraySetIcon(iconPath, 1, true)
+else if (A_IsCompiled)
+    TraySetIcon(A_ScriptFullPath, 1, true)
 RebuildTrayMenu()
 
 ; ============================================================
@@ -223,6 +233,7 @@ ddlHkType := mainGui.AddDropDownList("x+4 yp-3 w248 cE6E6E6 Background2B2B2B Cho
 
 lblKbHk := mainGui.AddText("xs+14 ys+58 w88 cE6E6E6", T("lblKbHk"))
 hkEdit := mainGui.AddHotkey("x+4 yp-3 w160", cfg.keyboardHotkey)
+edHkDisabled := mainGui.AddEdit("xp yp w160 ReadOnly -Tabstop c7A7A7A Background252525 Hidden", FormatKeyboardHotkeyDisplay(cfg.keyboardHotkey))
 btnApplyHk := mainGui.AddButton("x+8 yp-1 w80 h24", T("btnApplyHk"))
 
 ; --- 底部選項、狀態與控制 ---
@@ -239,15 +250,16 @@ btnStop := mainGui.AddButton("x+10 yp w179 h30 Disabled", T("btnStop"))
 for ctrl in [gbClick, gbHotkey, rbLeft, rbRight, rbToggle, rbHold, chkTop] {
     DllCall("uxtheme\SetWindowTheme", "Ptr", ctrl.Hwnd, "Str", "", "Str", "")
 }
-for ctrl in [edSpeed, edHoldMs, edJitter, hkEdit, btnApplyHk, btnStart, btnStop] {
+for ctrl in [edSpeed, edHoldMs, edJitter, hkEdit, edHkDisabled, btnApplyHk, btnStart, btnStop] {
     DllCall("uxtheme\SetWindowTheme", "Ptr", ctrl.Hwnd, "Str", "DarkMode_Explorer", "Ptr", 0)
 }
 for ctrl in [ddlUnit, ddlHkType, ddlLang] {
     DllCall("uxtheme\SetWindowTheme", "Ptr", ctrl.Hwnd, "Str", "DarkMode_CFD", "Ptr", 0)
 }
 
-OnMessage(0x0133, OnCtlColorDark) ; WM_CTLCOLOREDIT
-OnMessage(0x0134, OnCtlColorDark) ; WM_CTLCOLORLISTBOX
+OnMessage(0x0133, OnCtlColorDark)       ; WM_CTLCOLOREDIT
+OnMessage(0x0134, OnCtlColorDark)       ; WM_CTLCOLORLISTBOX
+OnMessage(0x0138, OnCtlColorStaticDark) ; WM_CTLCOLORSTATIC（深色唯讀熱鍵框）
 
 ; ============================================================
 ; 事件繫結
@@ -350,13 +362,16 @@ ApplyAlwaysOnTop(save := true) {
 
 OnBasicSettingChanged() {
     newButton := rbLeft.Value ? "Left" : "Right"
-    if (isButtonDown && newButton != cfg.button) {
-        ReleaseHeldButton()
+    wasDown := isButtonDown
+    if (wasDown && newButton != cfg.button) {
+        ReleaseHeldButton(false)
     }
     cfg.button := newButton
     cfg.triggerMode := rbToggle.Value ? "Toggle" : "Hold"
     if ((isRunning || isCountingDown) && cfg.triggerMode = "Hold") {
         StopClicking()
+    } else if (isRunning && wasDown) {
+        ScheduleClickTimer()
     }
     SaveConfig()
     UpdateStatusUI()
@@ -508,7 +523,10 @@ RecalculateInterval(updateRunningTimer := false) {
 
 UpdateHotkeyControlEnabled() {
     isKb := (ddlHkType.Value = 1)
+    hkEdit.Visible := isKb
     hkEdit.Enabled := isKb
+    edHkDisabled.Value := FormatKeyboardHotkeyDisplay(cfg.keyboardHotkey)
+    edHkDisabled.Visible := !isKb
     btnApplyHk.Enabled := isKb
 }
 
@@ -517,11 +535,18 @@ OnHotkeyTypeChanged() {
     ApplyHotkeyFromUI(false)
 }
 
-ApplyHotkeyFromUI(showConfirm := false) {
-    global activeHotkeySpec, activeHotkeyRaw
+ResetStatusAfterNotice() {
+    SetTimer(ResetStatusAfterNotice, 0)
+    UpdateStatusUI()
+}
 
-    if (isRunning)
+ApplyHotkeyFromUI(showConfirm := false) {
+    global activeHotkeySpec, activeHotkeyUpSpec, activeHotkeyRaw, activeHotkeyUsesHotIf, hotkeyLatched
+
+    if (isRunning || isCountingDown)
         StopClicking()
+    SetTimer(ResetStatusAfterNotice, 0)
+    hotkeyLatched := false
 
     newType := (ddlHkType.Value = 1) ? "Keyboard" : (ddlHkType.Value = 2 ? "XButton1" : "XButton2")
 
@@ -533,34 +558,78 @@ ApplyHotkeyFromUI(showConfirm := false) {
             hkEdit.Value := cfg.keyboardHotkey
             return false
         }
+        baseKey := RegExReplace(rawHk, "[\^!\+#]")
+        if (baseKey = "") {
+            if (showConfirm)
+                MsgBox(T("msgNoHk"), T("appTitle"), "Icon!")
+            hkEdit.Value := cfg.keyboardHotkey
+            return false
+        }
         newSpec := "*" . rawHk
+        newUpSpec := "~*" . baseKey . " Up"
+        useHotIf := true
     } else {
         rawHk := newType
         newSpec := "*" . newType
+        newUpSpec := "*" . newType . " Up"
+        useHotIf := false
     }
 
-    HotIf(hotIfAllowTrigger)
+    ; 卸載舊熱鍵（使用原本註冊時對應嘅 HotIf 上下文）
     if (activeHotkeySpec != "") {
+        if (activeHotkeyUsesHotIf)
+            HotIf(hotIfAllowTrigger)
+        else
+            HotIf()
         try Hotkey(activeHotkeySpec, "Off")
+        HotIf()
+        if (activeHotkeyUpSpec != "")
+            try Hotkey(activeHotkeyUpSpec, "Off")
     }
 
+    ; 註冊新熱鍵：側鍵使用全域 HotIf() 避免焦點變化導致 Down/Up 失配
     try {
+        if (useHotIf)
+            HotIf(hotIfAllowTrigger)
+        else
+            HotIf()
         Hotkey(newSpec, OnHotkeyTrigger, "On")
-    } catch as err {
-        if (activeHotkeySpec != "")
-            try Hotkey(activeHotkeySpec, "On")
         HotIf()
+        Hotkey(newUpSpec, OnHotkeyRelease, "On")
+    } catch as err {
+        if (useHotIf)
+            HotIf(hotIfAllowTrigger)
+        else
+            HotIf()
+        try Hotkey(newSpec, "Off")
+        HotIf()
+        try Hotkey(newUpSpec, "Off")
+        ; 嘗試恢復舊熱鍵
+        if (activeHotkeySpec != "") {
+            if (activeHotkeyUsesHotIf)
+                HotIf(hotIfAllowTrigger)
+            else
+                HotIf()
+            try Hotkey(activeHotkeySpec, "On")
+            HotIf()
+            if (activeHotkeyUpSpec != "")
+                try Hotkey(activeHotkeyUpSpec, "On")
+        }
         MsgBox(T("msgHkFail", rawHk, err.Message), T("appTitle"), "Icon!")
         return false
     }
     HotIf()
 
     activeHotkeySpec := newSpec
+    activeHotkeyUpSpec := newUpSpec
     activeHotkeyRaw := rawHk
+    activeHotkeyUsesHotIf := useHotIf
 
     cfg.hotkeyType := newType
-    if (newType = "Keyboard")
+    if (newType = "Keyboard") {
         cfg.keyboardHotkey := rawHk
+        edHkDisabled.Value := FormatKeyboardHotkeyDisplay(rawHk)
+    }
 
     SaveConfig()
     UpdateStatusUI()
@@ -569,9 +638,18 @@ ApplyHotkeyFromUI(showConfirm := false) {
         txtStatus.Opt("c60CDFF")
         txtStatus.Text := T("statusHkApplied", GetHotkeyDisplayName())
         txtStatus.Redraw()
-        SetTimer(() => UpdateStatusUI(), -1500)
+        SetTimer(ResetStatusAfterNotice, -1500)
     }
     return true
+}
+
+FormatKeyboardHotkeyDisplay(hk) {
+    s := hk
+    s := StrReplace(s, "^", "Ctrl+")
+    s := StrReplace(s, "!", "Alt+")
+    s := StrReplace(s, "+", "Shift+")
+    s := StrReplace(s, "#", "Win+")
+    return StrUpper(s)
 }
 
 GetHotkeyDisplayName() {
@@ -580,22 +658,29 @@ GetHotkeyDisplayName() {
     if (cfg.hotkeyType = "XButton2")
         return T("hkMb5Short")
 
-    s := cfg.keyboardHotkey
-    s := StrReplace(s, "^", "Ctrl+")
-    s := StrReplace(s, "!", "Alt+")
-    s := StrReplace(s, "+", "Shift+")
-    s := StrReplace(s, "#", "Win+")
-    return StrUpper(s)
+    return FormatKeyboardHotkeyDisplay(cfg.keyboardHotkey)
 }
 
 OnHotkeyTrigger(*) {
+    global hotkeyLatched
     if (cfg.triggerMode = "Toggle") {
+        if (hotkeyLatched)
+            return
+        hotkeyLatched := true
         ToggleClicking()
     } else {
         if (!isRunning) {
             StartClicking()
             SetTimer(WatchHoldKey, 15)
         }
+    }
+}
+
+OnHotkeyRelease(*) {
+    global hotkeyLatched
+    hotkeyLatched := false
+    if (cfg.triggerMode = "Hold" && isRunning) {
+        StopClicking()
     }
 }
 
@@ -636,7 +721,7 @@ IsHotkeyStillHeld(hkRaw) {
 
 StartFromButton() {
     global isCountingDown, countdownRemaining
-    KeyWait("LButton")
+    KeyWait("LButton", "T1")
     if (cfg.triggerMode = "Hold") {
         MsgBox(T("msgHoldMode", GetHotkeyDisplayName()), T("appTitle"), "Iconi")
         return
@@ -690,6 +775,7 @@ StartClicking() {
 
 StopClicking() {
     global isRunning, isCountingDown, countdownRemaining
+    SetTimer(ResetStatusAfterNotice, 0)
     SetTimer(CountdownTick, 0)
     SetTimer(DoClick, 0)
     SetTimer(OnHoldReleaseTimer, 0)
@@ -701,9 +787,14 @@ StopClicking() {
     UpdateStatusUI()
 }
 
-IsCursorOverMainGui() {
+IsCursorOverOwnApp() {
     MouseGetPos(, , &winUnderMouse)
-    return (winUnderMouse = mainGui.Hwnd)
+    if (!winUnderMouse)
+        return false
+    if (winUnderMouse = mainGui.Hwnd)
+        return true
+    try return (WinGetPID("ahk_id " . winUnderMouse) = ProcessExist())
+    return false
 }
 
 DoClick() {
@@ -711,8 +802,8 @@ DoClick() {
     if (!isRunning)
         return
 
-    ; 游標停喺連點器視窗內時自動跳過點擊，防止誤點自己嘅按鈕
-    if (IsCursorOverMainGui()) {
+    ; 游標停喺連點器主視窗或其下拉選單／對話框內時自動跳過點擊，防止誤自點
+    if (IsCursorOverOwnApp()) {
         if (isButtonDown)
             ReleaseHeldButton(false)
         if (activeHoldMs > 0)
@@ -762,6 +853,10 @@ ReleaseHeldButton(forceCheckOs := false) {
             DllCall("mouse_event", "UInt", 0x0004, "UInt", 0, "UInt", 0, "UInt", 0, "UPtr", 0) ; MOUSEEVENTF_LEFTUP
         if (GetKeyState("RButton") && !GetKeyState("RButton", "P"))
             DllCall("mouse_event", "UInt", 0x0010, "UInt", 0, "UInt", 0, "UInt", 0, "UPtr", 0) ; MOUSEEVENTF_RIGHTUP
+        if (GetKeyState("XButton1") && !GetKeyState("XButton1", "P"))
+            DllCall("mouse_event", "UInt", 0x0100, "UInt", 0, "UInt", 0, "UInt", 1, "UPtr", 0) ; MOUSEEVENTF_XUP (XBUTTON1)
+        if (GetKeyState("XButton2") && !GetKeyState("XButton2", "P"))
+            DllCall("mouse_event", "UInt", 0x0100, "UInt", 0, "UInt", 0, "UInt", 2, "UPtr", 0) ; MOUSEEVENTF_XUP (XBUTTON2)
     }
 }
 
@@ -813,6 +908,8 @@ ExitCleanly() {
     SaveConfig()
     if (hDarkCtrlBrush)
         DllCall("DeleteObject", "Ptr", hDarkCtrlBrush)
+    if (hDarkDisabledBrush)
+        DllCall("DeleteObject", "Ptr", hDarkDisabledBrush)
     if (hIconSmall)
         DllCall("DestroyIcon", "Ptr", hIconSmall)
     if (hIconBig)
@@ -869,5 +966,14 @@ OnCtlColorDark(wParam, lParam, msg, hwnd) {
         DllCall("SetTextColor", "Ptr", wParam, "UInt", darkTextColor)
         DllCall("SetBkColor", "Ptr", wParam, "UInt", darkCtrlColor)
         return hDarkCtrlBrush
+    }
+}
+
+OnCtlColorStaticDark(wParam, lParam, msg, hwnd) {
+    global darkDisabledTextColor, darkDisabledCtrlColor, hDarkDisabledBrush
+    if (IsSet(edHkDisabled) && lParam = edHkDisabled.Hwnd) {
+        DllCall("SetTextColor", "Ptr", wParam, "UInt", darkDisabledTextColor)
+        DllCall("SetBkColor", "Ptr", wParam, "UInt", darkDisabledCtrlColor)
+        return hDarkDisabledBrush
     }
 }
