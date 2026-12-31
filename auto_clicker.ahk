@@ -49,7 +49,7 @@ hIconSmall := 0
 hIconBig := 0
 hotIfAllowTrigger := (*) => !(WinActive("ahk_id " . mainGui.Hwnd) && IsObject(mainGui.FocusedCtrl) && mainGui.FocusedCtrl.Hwnd = hkEdit.Hwnd)
 
-OnExit((*) => ReleaseHeldButton())
+OnExit((*) => ReleaseHeldButton(true))
 
 ; ============================================================
 ; 外觀主題與圖示設定（原生 Windows 深色模式）
@@ -102,7 +102,7 @@ i18n := Map(
         "errHoldInt", "Hold duration must be an integer (0 - 60000 ms)",
         "errJitterInt", "Random jitter must be an integer (0 - 50%)",
         "errSpeedPos", "Enter a number > 0 (using {1} ms)",
-        "infoCycle", "Cycle: {1} ms{2} (hold {3} ms + 10 ms)",
+        "infoCycle", "Cycle: {1} ms{2} (hold {3} ms + 20 ms)",
         "infoIntervalHold", "Interval: {1} ms{2} (~{3} CPS, hold {4} ms)",
         "infoInterval", "Interval: {1} ms{2} (~{3} CPS){4}",
         "infoClamped", " [min 10 ms]",
@@ -149,7 +149,7 @@ i18n := Map(
         "errHoldInt", "按住時長請輸入整數（0 - 60000 ms）",
         "errJitterInt", "隨機浮動請輸入整數（0 - 50 %）",
         "errSpeedPos", "請輸入大於 0 的數字（沿用 {1} ms）",
-        "infoCycle", "週期：{1} ms{2}（按住 {3} ms＋放開 10 ms）",
+        "infoCycle", "週期：{1} ms{2}（按住 {3} ms＋放開 20 ms）",
         "infoIntervalHold", "間隔：{1} ms{2}（約 {3} 次/秒，按住 {4} ms）",
         "infoInterval", "實際間隔：{1} ms{2}（約 {3} 次/秒）{4}",
         "infoClamped", "（已套用安全限制）",
@@ -382,7 +382,8 @@ OnJitterInputChanged() {
 }
 
 GetEffectiveCycleMs() {
-    return (activeHoldMs > 0 && activeIntervalMs <= activeHoldMs) ? (activeHoldMs + 10) : activeIntervalMs
+    ; 確保有設定按住時長時至少留 20 ms 放開空檔（大於 Windows 15.6 ms 預設 Timer 精度）
+    return (activeHoldMs > 0 && activeIntervalMs < activeHoldMs + 20) ? (activeHoldMs + 20) : activeIntervalMs
 }
 
 GetNextCycleMs() {
@@ -392,8 +393,8 @@ GetNextCycleMs() {
 
     delta := Round(baseCycle * activeJitterPct / 100.0)
     minMs := Max(10, baseCycle - delta)
-    if (activeHoldMs > 0 && minMs <= activeHoldMs)
-        minMs := activeHoldMs + 10
+    if (activeHoldMs > 0 && minMs < activeHoldMs + 20)
+        minMs := activeHoldMs + 20
     maxMs := Min(3600000, baseCycle + delta)
     if (maxMs < minMs)
         maxMs := minMs
@@ -403,6 +404,16 @@ GetNextCycleMs() {
 ScheduleClickTimer() {
     if (!isRunning)
         return
+    if (activeHoldMs > 0) {
+        ; 順序狀態機：若目前仍按住中，待 OnHoldReleaseTimer 釋放後自動套用新間隔
+        if (!isButtonDown) {
+            gapMs := Max(20, GetNextCycleMs() - activeHoldMs)
+            SetTimer(DoClick, -gapMs)
+        }
+        return
+    }
+    if (isButtonDown)
+        ReleaseHeldButton(false)
     if (activeJitterPct > 0)
         SetTimer(DoClick, -GetNextCycleMs())
     else
@@ -478,7 +489,7 @@ RecalculateInterval(updateRunningTimer := false) {
     actualCps := Round(1000.0 / cycleMs, 2)
     jitterTag := (activeJitterPct > 0) ? (" ±" . activeJitterPct . "%") : ""
     txtSpeedInfo.Opt("cA8A8A8")
-    if (activeHoldMs > 0 && activeIntervalMs <= activeHoldMs) {
+    if (activeHoldMs > 0 && activeIntervalMs < activeHoldMs + 20) {
         txtSpeedInfo.Text := T("infoCycle", cycleMs, jitterTag, activeHoldMs)
     } else if (activeHoldMs > 0) {
         txtSpeedInfo.Text := T("infoIntervalHold", ms, jitterTag, Format("{:.1f}", actualCps), activeHoldMs)
@@ -672,7 +683,7 @@ StartClicking() {
     isRunning := true
     UpdateStatusUI()
     DoClick()
-    if (isRunning && activeJitterPct <= 0) {
+    if (isRunning && activeHoldMs <= 0 && activeJitterPct <= 0) {
         SetTimer(DoClick, GetEffectiveCycleMs())
     }
 }
@@ -681,9 +692,9 @@ StopClicking() {
     global isRunning, isCountingDown, countdownRemaining
     SetTimer(CountdownTick, 0)
     SetTimer(DoClick, 0)
-    SetTimer(ReleaseHeldButton, 0)
+    SetTimer(OnHoldReleaseTimer, 0)
     SetTimer(WatchHoldKey, 0)
-    ReleaseHeldButton()
+    ReleaseHeldButton(true)
     isCountingDown := false
     countdownRemaining := 0
     isRunning := false
@@ -703,35 +714,54 @@ DoClick() {
     ; 游標停喺連點器視窗內時自動跳過點擊，防止誤點自己嘅按鈕
     if (IsCursorOverMainGui()) {
         if (isButtonDown)
-            ReleaseHeldButton()
-        if (activeJitterPct > 0)
+            ReleaseHeldButton(false)
+        if (activeHoldMs > 0)
+            SetTimer(DoClick, -50)
+        else if (activeJitterPct > 0)
             SetTimer(DoClick, -GetNextCycleMs())
         return
     }
 
     if (activeHoldMs <= 0) {
         Click(cfg.button)
-    } else {
-        if (isButtonDown) {
-            ReleaseHeldButton()
+        if (isRunning && activeJitterPct > 0) {
+            SetTimer(DoClick, -GetNextCycleMs())
         }
-        pressedButton := cfg.button
-        isButtonDown := true
-        Click(pressedButton . " Down")
-        SetTimer(ReleaseHeldButton, -activeHoldMs)
+        return
     }
 
-    if (isRunning && activeJitterPct > 0) {
-        SetTimer(DoClick, -GetNextCycleMs())
+    ; 嚴格順序狀態機：Down -> (activeHoldMs) -> OnHoldReleaseTimer(Up) -> (gapMs >= 20ms) -> 下一次 Down
+    SetTimer(DoClick, 0)
+    if (isButtonDown)
+        ReleaseHeldButton(false)
+    pressedButton := cfg.button
+    isButtonDown := true
+    Click(pressedButton . " Down")
+    SetTimer(OnHoldReleaseTimer, -activeHoldMs)
+}
+
+OnHoldReleaseTimer() {
+    ReleaseHeldButton(false)
+    if (isRunning) {
+        gapMs := Max(20, GetNextCycleMs() - activeHoldMs)
+        SetTimer(DoClick, -gapMs)
     }
 }
 
-ReleaseHeldButton() {
+ReleaseHeldButton(forceCheckOs := false) {
     global isButtonDown, pressedButton
+    SetTimer(OnHoldReleaseTimer, 0)
     if (isButtonDown && pressedButton != "") {
-        Click(pressedButton . " Up")
+        try Click(pressedButton . " Up")
         isButtonDown := false
         pressedButton := ""
+    }
+    if (forceCheckOs) {
+        ; 強制檢查 Windows 邏輯按鍵狀態：實體未按住但系統仍為按下時立即補發放開訊號
+        if (GetKeyState("LButton") && !GetKeyState("LButton", "P"))
+            DllCall("mouse_event", "UInt", 0x0004, "UInt", 0, "UInt", 0, "UInt", 0, "UPtr", 0) ; MOUSEEVENTF_LEFTUP
+        if (GetKeyState("RButton") && !GetKeyState("RButton", "P"))
+            DllCall("mouse_event", "UInt", 0x0010, "UInt", 0, "UInt", 0, "UInt", 0, "UPtr", 0) ; MOUSEEVENTF_RIGHTUP
     }
 }
 
