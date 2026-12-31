@@ -1,0 +1,9 @@
+# Local user settings (auto-generated on first run)
+autoclicker_config.ini
+
+# Local Windows shortcuts (contain machine-specific absolute paths)
+*.lnk
+
+# Build / release artifacts
+*.exe
+*.zip
